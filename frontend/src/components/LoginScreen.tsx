@@ -149,7 +149,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
 
           <div className="pt-3 border-t border-slate-100 space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
-              Acesso Rápido Demo (Senha: 123456)
+              Acesso Rápido Demo
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
