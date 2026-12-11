@@ -11,6 +11,7 @@ import {
   Package,
   RefreshCw,
   Settings,
+  UserCog,
   Users,
   Wifi,
   WifiOff,
@@ -26,14 +27,34 @@ import { ItemsPage } from './pages/ItemsPage';
 import { KitsPage } from './pages/KitsPage';
 import { SyncQueuePage } from './pages/SyncQueuePage';
 import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
+import { UsersPage } from './pages/UsersPage';
 import { SettingsPage } from './pages/SettingsPage';
-import type { PageId } from './types';
+import type { AuthSession, PageId, UserRole } from './types';
+
+const ROLE_ALLOWED_PAGES: Record<UserRole, PageId[]> = {
+  ADMIN: ['dashboard', 'movements', 'employees', 'items', 'kits', 'sync', 'knowledge', 'users', 'settings'],
+  TST: ['dashboard', 'movements', 'employees', 'items', 'kits', 'sync', 'knowledge'],
+  ALMOXARIFE: ['movements', 'knowledge']
+};
 
 export function App() {
-  const [userEmail, setUserEmail] = useState<string | null>(() =>
-    localStorage.getItem('epi_one_user')
-  );
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
+  const [session, setSession] = useState<AuthSession | null>(() => {
+    try {
+      const raw = localStorage.getItem('epi_one_session');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [activePage, setActivePage] = useState<PageId>(() => {
+    try {
+      const raw = localStorage.getItem('epi_one_session');
+      const parsed: AuthSession | null = raw ? JSON.parse(raw) : null;
+      return parsed?.role === 'ALMOXARIFE' ? 'movements' : 'dashboard';
+    } catch {
+      return 'dashboard';
+    }
+  });
   const [browserOnline, setBrowserOnline] = useState<boolean>(navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -54,33 +75,36 @@ export function App() {
 
   // Carrega dados iniciais do backend para IndexedDB ao iniciar
   useEffect(() => {
-    if (userEmail && !isEffectiveOffline) {
+    if (session && !isEffectiveOffline) {
       bootstrapFromServer();
     }
-  }, [userEmail]);
+  }, [session]);
 
   // Ao voltar para Online, dispara processamento automático FIFO da fila
   useEffect(() => {
-    if (userEmail && !isEffectiveOffline) {
+    if (session && !isEffectiveOffline) {
       processSyncQueue();
     }
-  }, [userEmail, isEffectiveOffline]);
+  }, [session, isEffectiveOffline]);
 
-  const handleLogin = (email: string) => {
-    localStorage.setItem('epi_one_user', email);
-    setUserEmail(email);
+  const handleLogin = (newSession: AuthSession) => {
+    localStorage.setItem('epi_one_session', JSON.stringify(newSession));
+    setSession(newSession);
+    setActivePage(newSession.role === 'ALMOXARIFE' ? 'movements' : 'dashboard');
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('epi_one_user');
-    setUserEmail(null);
+    localStorage.removeItem('epi_one_session');
+    setSession(null);
   };
 
-  if (!userEmail) {
+  if (!session) {
     return <LoginScreen onLogin={handleLogin} />;
   }
 
-  const navItems: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  const allowedPages = ROLE_ALLOWED_PAGES[session.role] || ROLE_ALLOWED_PAGES.ALMOXARIFE;
+
+  const allNavItems: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'dashboard', label: 'Dashboard SST', icon: LayoutDashboard },
     { id: 'movements', label: 'Entregas & Devoluções', icon: ArrowLeftRight },
     { id: 'employees', label: 'Colaboradores', icon: Users },
@@ -88,8 +112,11 @@ export function App() {
     { id: 'kits', label: 'Kits por Cargo', icon: Briefcase },
     { id: 'sync', label: 'Fila & Logs SAP', icon: RefreshCw },
     { id: 'knowledge', label: 'Base de Conhecimento', icon: BookOpen },
+    { id: 'users', label: 'Usuários & Perfis', icon: UserCog },
     { id: 'settings', label: 'Integração SAP B1', icon: Settings }
   ];
+
+  const navItems = allNavItems.filter((item) => allowedPages.includes(item.id));
 
   const navigate = (page: PageId) => {
     setActivePage(page);
@@ -209,7 +236,13 @@ export function App() {
           </nav>
 
           <div className="p-4 border-t border-slate-200 bg-slate-50/70 space-y-2">
-            <div className="text-xs text-slate-600 truncate font-medium">{userEmail}</div>
+            <div>
+              <div className="text-xs font-bold text-slate-800 truncate">{session.name}</div>
+              <div className="text-[11px] text-slate-500 truncate">{session.email}</div>
+              <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">
+                Perfil: {session.role}
+              </span>
+            </div>
             <button
               type="button"
               onClick={handleLogout}
@@ -224,14 +257,15 @@ export function App() {
         {/* Área Principal */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           <div className="max-w-7xl mx-auto">
-            {activePage === 'dashboard' && <DashboardPage onNavigate={navigate} />}
-            {activePage === 'movements' && <MovementsPage isSimulatedOffline={isEffectiveOffline} />}
-            {activePage === 'employees' && <EmployeesPage />}
-            {activePage === 'items' && <ItemsPage />}
-            {activePage === 'kits' && <KitsPage />}
-            {activePage === 'sync' && <SyncQueuePage isEffectiveOffline={isEffectiveOffline} />}
-            {activePage === 'knowledge' && <KnowledgeBasePage />}
-            {activePage === 'settings' && <SettingsPage />}
+            {activePage === 'dashboard' && allowedPages.includes('dashboard') && <DashboardPage onNavigate={navigate} />}
+            {activePage === 'movements' && allowedPages.includes('movements') && <MovementsPage isSimulatedOffline={isEffectiveOffline} />}
+            {activePage === 'employees' && allowedPages.includes('employees') && <EmployeesPage />}
+            {activePage === 'items' && allowedPages.includes('items') && <ItemsPage />}
+            {activePage === 'kits' && allowedPages.includes('kits') && <KitsPage />}
+            {activePage === 'sync' && allowedPages.includes('sync') && <SyncQueuePage isEffectiveOffline={isEffectiveOffline} />}
+            {activePage === 'knowledge' && allowedPages.includes('knowledge') && <KnowledgeBasePage />}
+            {activePage === 'users' && allowedPages.includes('users') && <UsersPage />}
+            {activePage === 'settings' && allowedPages.includes('settings') && <SettingsPage />}
           </div>
         </main>
       </div>

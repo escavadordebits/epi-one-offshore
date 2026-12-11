@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { v4 as uuidv4 } from 'uuid';
 import { db, initDatabase } from './db.js';
 import { ensureSeeded, seedOffshoreDemo } from './seed.js';
-import { encryptPassword } from './crypto.js';
+import { encryptPassword, hashUserPassword } from './crypto.js';
 import { testSapLogin, postSapInventoryMovement } from './sapService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -72,6 +72,10 @@ app.get('/api/bootstrap', (req, res) => {
     response: l.response_json ? JSON.parse(l.response_json) : null
   }));
   const sapConfig = formatSapConfigRow(db.prepare('SELECT * FROM sap_config WHERE id = 1').get());
+  const users = db.prepare('SELECT id, name, email, password_hash, role, unit, active, created_at FROM users ORDER BY name').all().map((u) => ({
+    ...u,
+    active: Boolean(u.active)
+  }));
 
   res.json({
     employees,
@@ -80,8 +84,93 @@ app.get('/api/bootstrap', (req, res) => {
     movements,
     possessions,
     syncLogs,
-    sapConfig
+    sapConfig,
+    users
   });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { email, password } = req.body || {};
+  const user = db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get((email || '').trim());
+  if (!user || !user.active) {
+    return res.status(401).json({ ok: false, message: 'Usuário não encontrado ou inativo.' });
+  }
+  if (user.password_hash !== hashUserPassword(password || '')) {
+    return res.status(401).json({ ok: false, message: 'Senha incorreta.' });
+  }
+  return res.json({
+    ok: true,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      unit: user.unit
+    }
+  });
+});
+
+app.get('/api/users', (req, res) => {
+  const users = db.prepare('SELECT id, name, email, password_hash, role, unit, active, created_at FROM users ORDER BY name').all().map((u) => ({
+    ...u,
+    active: Boolean(u.active)
+  }));
+  res.json(users);
+});
+
+app.post('/api/users', (req, res) => {
+  const { id, name, email, password, role, unit, active } = req.body || {};
+  if (!name || !email || !password) {
+    return res.status(400).json({ ok: false, message: 'Nome, e-mail e senha são obrigatórios.' });
+  }
+  const userId = id || `usr-${uuidv4().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  const passwordHash = hashUserPassword(password);
+  try {
+    db.prepare(`
+      INSERT INTO users (id, name, email, password_hash, role, unit, active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, name.trim(), email.trim().toLowerCase(), passwordHash, role || 'ALMOXARIFE', unit || 'BASE-MACAE', active === false ? 0 : 1, now);
+    res.status(201).json({
+      id: userId,
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
+      password_hash: passwordHash,
+      role: role || 'ALMOXARIFE',
+      unit: unit || 'BASE-MACAE',
+      active: active !== false,
+      created_at: now
+    });
+  } catch (err) {
+    res.status(400).json({ ok: false, message: 'E-mail já cadastrado ou dados inválidos.' });
+  }
+});
+
+app.put('/api/users/:id', (req, res) => {
+  const { name, email, password, role, unit, active } = req.body || {};
+  const current = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!current) {
+    return res.status(404).json({ ok: false, message: 'Usuário não encontrado.' });
+  }
+  const passwordHash = password && password.trim() ? hashUserPassword(password) : current.password_hash;
+  db.prepare(`
+    UPDATE users SET name = ?, email = ?, password_hash = ?, role = ?, unit = ?, active = ? WHERE id = ?
+  `).run(
+    name ?? current.name,
+    (email ?? current.email).trim().toLowerCase(),
+    passwordHash,
+    role ?? current.role,
+    unit ?? current.unit,
+    active === undefined ? current.active : active ? 1 : 0,
+    req.params.id
+  );
+  const updated = db.prepare('SELECT id, name, email, password_hash, role, unit, active, created_at FROM users WHERE id = ?').get(req.params.id);
+  res.json({ ...updated, active: Boolean(updated.active) });
+});
+
+app.delete('/api/users/:id', (req, res) => {
+  db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
 });
 
 app.post('/api/seed/offshore', (req, res) => {

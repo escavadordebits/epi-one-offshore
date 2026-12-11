@@ -27,7 +27,8 @@ export async function bootstrapFromServer(): Promise<boolean> {
         localDb.movements,
         localDb.possessions,
         localDb.syncLogs,
-        localDb.sapConfig
+        localDb.sapConfig,
+        localDb.users
       ],
       async () => {
         await localDb.employees.clear();
@@ -38,6 +39,11 @@ export async function bootstrapFromServer(): Promise<boolean> {
 
         await localDb.syncLogs.clear();
         await localDb.syncLogs.bulkPut(data.syncLogs || []);
+
+        if (data.users && data.users.length > 0) {
+          await localDb.users.clear();
+          await localDb.users.bulkPut(data.users);
+        }
 
         if (data.sapConfig) {
           await localDb.sapConfig.put(data.sapConfig);

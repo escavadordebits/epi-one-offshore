@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { encryptPassword } from './crypto.js';
+import { encryptPassword, hashUserPassword } from './crypto.js';
 
 function addDays(baseDate, days) {
   const d = new Date(baseDate);
@@ -16,6 +16,48 @@ export function ensureSeeded(db) {
   if (count === 0) {
     seedOffshoreDemo(db);
   }
+  ensureDefaultUsers(db);
+}
+
+export function ensureDefaultUsers(db) {
+  const userCount = db.prepare('SELECT COUNT(*) as total FROM users').get().total;
+  if (userCount > 0) return;
+
+  const now = new Date().toISOString();
+  const insertUser = db.prepare(`
+    INSERT INTO users (id, name, email, password_hash, role, unit, active, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+  `);
+
+  insertUser.run(
+    'usr-admin',
+    'Administrador SST Offshore',
+    'admin@offshore-epi.com.br',
+    hashUserPassword('123456'),
+    'ADMIN',
+    'BASE-MACAE',
+    now
+  );
+
+  insertUser.run(
+    'usr-tst',
+    'Fernanda Oliveira (TST)',
+    'tst@offshore-epi.com.br',
+    hashUserPassword('123456'),
+    'TST',
+    'FPSO-01',
+    now
+  );
+
+  insertUser.run(
+    'usr-almox',
+    'Operador Almoxarifado (Bordo)',
+    'almoxarife@offshore-epi.com.br',
+    hashUserPassword('123456'),
+    'ALMOXARIFE',
+    'FPSO-01',
+    now
+  );
 }
 
 export function seedOffshoreDemo(db) {

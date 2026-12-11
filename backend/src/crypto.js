@@ -30,3 +30,11 @@ export function decryptPassword(cipherText) {
     return '';
   }
 }
+
+export function hashUserPassword(plainText) {
+  return crypto
+    .createHash('sha256')
+    .update(`epi-one-offshore-user:${plainText}`)
+    .digest('hex');
+}
+

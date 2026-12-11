@@ -1,24 +1,83 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Anchor, Lock, Mail, ShieldCheck, WifiOff } from 'lucide-react';
+import { localDb } from '../db/dexie';
+import { bootstrapFromServer } from '../services/syncEngine';
+import { hashUserPasswordClient } from '../utils/passwordHash';
+import type { AuthSession } from '../types';
 
 interface LoginScreenProps {
-  onLogin: (email: string) => void;
+  onLogin: (session: AuthSession) => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
   const [email, setEmail] = useState('admin@offshore-epi.com.br');
   const [password, setPassword] = useState('123456');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    localDb.users.count().then((c) => {
+      if (c === 0) {
+        bootstrapFromServer();
+      }
+    });
+  }, []);
+
+  const performLogin = async (targetEmail: string, targetPassword: string) => {
+    setError('');
+    setLoading(true);
+    const cleanEmail = targetEmail.trim().toLowerCase();
+
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password: targetPassword })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok && data.user) {
+          onLogin(data.user);
+          return;
+        }
+      } else if (res.status === 401) {
+        const errData = await res.json();
+        setError(errData.message || 'Credenciais inválidas.');
+        return;
+      }
+    } catch {
+      // Offline ou ambiente estático -> autentica no IndexedDB local
+    } finally {
+      setLoading(false);
+    }
+
+    if ((await localDb.users.count()) === 0) {
+      await bootstrapFromServer();
+    }
+    const localUser = await localDb.users.where('email').equals(cleanEmail).first();
+    if (!localUser || !localUser.active) {
+      setError('Usuário não encontrado ou inativo.');
+      return;
+    }
+    const hash = await hashUserPasswordClient(targetPassword);
+    if (localUser.password_hash !== hash) {
+      setError('Senha incorreta.');
+      return;
+    }
+
+    onLogin({
+      id: localUser.id,
+      name: localUser.name,
+      email: localUser.email,
+      role: localUser.role,
+      unit: localUser.unit
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (email.trim() === 'admin@offshore-epi.com.br' && password === '123456') {
-      onLogin(email.trim());
-    } else if (email.trim() && password.length >= 4) {
-      onLogin(email.trim());
-    } else {
-      setError('Credenciais inválidas. Utilize admin@offshore-epi.com.br / 123456');
-    }
+    performLogin(email, password);
   };
 
   return (
@@ -81,14 +140,41 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
 
           <button
             type="submit"
-            className="w-full bg-[#0A2540] hover:bg-[#12385E] text-white font-semibold py-2.5 rounded-lg transition flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            disabled={loading}
+            className="w-full bg-[#0A2540] hover:bg-[#12385E] text-white font-semibold py-2.5 rounded-lg transition flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
           >
             <ShieldCheck className="w-4 h-4 text-sky-400" />
-            Entrar no Sistema
+            {loading ? 'Autenticando...' : 'Entrar no Sistema'}
           </button>
 
-          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 text-center">
-            Autenticação própria desvinculada do SAP B1. Sessão persistida localmente para uso a bordo.
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
+              Acesso Rápido Demo (Senha: 123456)
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEmail('admin@offshore-epi.com.br');
+                  setPassword('123456');
+                  performLogin('admin@offshore-epi.com.br', '123456');
+                }}
+                className="text-xs font-semibold py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                Admin (Total)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmail('almoxarife@offshore-epi.com.br');
+                  setPassword('123456');
+                  performLogin('almoxarife@offshore-epi.com.br', '123456');
+                }}
+                className="text-xs font-semibold py-1.5 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+              >
+                Almoxarife (Retirada/Dev.)
+              </button>
+            </div>
           </div>
         </form>
       </div>

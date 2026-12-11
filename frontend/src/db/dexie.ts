@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  AppUser,
   Employee,
   EpiItem,
   Kit,
@@ -19,6 +20,7 @@ export class EpiOneDatabase extends Dexie {
   syncQueue!: Table<SyncQueueItem, string>;
   syncLogs!: Table<SyncLog, string>;
   sapConfig!: Table<SapConfig, number>;
+  users!: Table<AppUser, string>;
 
   constructor() {
     super('epi_one_offshore_db');
@@ -31,6 +33,9 @@ export class EpiOneDatabase extends Dexie {
       syncQueue: 'id, created_at',
       syncLogs: 'id, movement_id, created_at, success',
       sapConfig: 'id'
+    });
+    this.version(2).stores({
+      users: 'id, email, role, active'
     });
   }
 }

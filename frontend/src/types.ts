@@ -125,6 +125,27 @@ export interface SapConfig {
   updated_at: string;
 }
 
+export type UserRole = 'ADMIN' | 'TST' | 'ALMOXARIFE';
+
+export interface AppUser {
+  id: string;
+  name: string;
+  email: string;
+  password_hash: string;
+  role: UserRole;
+  unit: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface AuthSession {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  unit: string;
+}
+
 export type PageId =
   | 'dashboard'
   | 'movements'
@@ -133,4 +154,5 @@ export type PageId =
   | 'kits'
   | 'sync'
   | 'knowledge'
+  | 'users'
   | 'settings';

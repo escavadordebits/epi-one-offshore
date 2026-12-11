@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { localDb } from '../db/dexie';
-import type { Employee, EpiItem, Kit, Movement, Possession, SapConfig, SyncLog } from '../types';
+import { hashUserPasswordClient } from '../utils/passwordHash';
+import type { AppUser, Employee, EpiItem, Kit, Movement, Possession, SapConfig, SyncLog } from '../types';
 
 function addDays(baseDate: Date, days: number): string {
   const d = new Date(baseDate);
@@ -398,6 +399,40 @@ export async function seedClientDemoIntoIndexedDb(): Promise<void> {
     updated_at: now.toISOString()
   };
 
+  const defaultHash = await hashUserPasswordClient('123456');
+  const defaultUsers: AppUser[] = [
+    {
+      id: 'usr-admin',
+      name: 'Administrador SST Offshore',
+      email: 'admin@offshore-epi.com.br',
+      password_hash: defaultHash,
+      role: 'ADMIN',
+      unit: 'BASE-MACAE',
+      active: true,
+      created_at: now.toISOString()
+    },
+    {
+      id: 'usr-tst',
+      name: 'Fernanda Oliveira (TST)',
+      email: 'tst@offshore-epi.com.br',
+      password_hash: defaultHash,
+      role: 'TST',
+      unit: 'FPSO-01',
+      active: true,
+      created_at: now.toISOString()
+    },
+    {
+      id: 'usr-almox',
+      name: 'Operador Almoxarifado (Bordo)',
+      email: 'almoxarife@offshore-epi.com.br',
+      password_hash: defaultHash,
+      role: 'ALMOXARIFE',
+      unit: 'FPSO-01',
+      active: true,
+      created_at: now.toISOString()
+    }
+  ];
+
   await localDb.transaction(
     'rw',
     [
@@ -408,7 +443,8 @@ export async function seedClientDemoIntoIndexedDb(): Promise<void> {
       localDb.possessions,
       localDb.syncLogs,
       localDb.sapConfig,
-      localDb.syncQueue
+      localDb.syncQueue,
+      localDb.users
     ],
     async () => {
       await localDb.syncQueue.clear();
@@ -425,6 +461,8 @@ export async function seedClientDemoIntoIndexedDb(): Promise<void> {
       await localDb.syncLogs.clear();
       await localDb.syncLogs.bulkPut(syncLogs);
       await localDb.sapConfig.put(defaultConfig);
+      await localDb.users.clear();
+      await localDb.users.bulkPut(defaultUsers);
     }
   );
 }
