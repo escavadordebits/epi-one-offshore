@@ -1,10 +1,16 @@
 import express from 'express';
 import cors from 'cors';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { v4 as uuidv4 } from 'uuid';
 import { db, initDatabase } from './db.js';
 import { ensureSeeded, seedOffshoreDemo } from './seed.js';
 import { encryptPassword } from './crypto.js';
 import { testSapLogin, postSapInventoryMovement } from './sapService.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 
 initDatabase();
 ensureSeeded(db);
@@ -395,6 +401,17 @@ app.post('/api/sync/retry/:id', async (req, res) => {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
+
+// Servir Frontend compilado (produção / Railway)
+if (fs.existsSync(FRONTEND_DIST)) {
+  app.use(express.static(FRONTEND_DIST));
+  app.get('*', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      return res.status(404).json({ ok: false, error: 'Endpoint não encontrado.' });
+    }
+    return res.sendFile(path.join(FRONTEND_DIST, 'index.html'));
+  });
+}
 
 app.listen(PORT, () => {
   console.log(`[EPI-ONE Backend] Rodando em http://localhost:${PORT}`);
