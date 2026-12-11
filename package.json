@@ -1,0 +1,17 @@
+{
+  "name": "epi-one-offshore",
+  "version": "1.0.0",
+  "description": "Sistema de Gestão e Controle de Entrega de EPIs Offline-First integrado ao SAP Business One (Offshore / Óleo & Gás)",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev": "npx concurrently -n BACKEND,FRONTEND -c cyan,green \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "build": "npm --prefix frontend run build",
+    "start": "npm --prefix backend start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
