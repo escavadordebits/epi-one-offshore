@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   Briefcase,
+  ClipboardCheck,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -27,12 +28,13 @@ import { ItemsPage } from './pages/ItemsPage';
 import { KitsPage } from './pages/KitsPage';
 import { SyncQueuePage } from './pages/SyncQueuePage';
 import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
+import { ApprovalsPage } from './pages/ApprovalsPage';
 import { UsersPage } from './pages/UsersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import type { AuthSession, PageId, UserRole } from './types';
 
 const ROLE_ALLOWED_PAGES: Record<UserRole, PageId[]> = {
-  ADMIN: ['dashboard', 'movements', 'employees', 'items', 'kits', 'sync', 'knowledge', 'users', 'settings'],
+  ADMIN: ['dashboard', 'movements', 'employees', 'items', 'kits', 'sync', 'knowledge', 'approvals', 'users', 'settings'],
   TST: ['dashboard', 'movements', 'employees', 'items', 'kits', 'sync', 'knowledge'],
   ALMOXARIFE: ['movements', 'knowledge']
 };
@@ -60,6 +62,11 @@ export function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const syncQueueCount = useLiveQuery(() => localDb.syncQueue.count(), [], 0);
+  const pendingApprovalsCount = useLiveQuery(
+    () => localDb.movements.filter((m) => m.approval_status === 'PENDING_APPROVAL').count(),
+    [],
+    0
+  );
   const isEffectiveOffline = !browserOnline || simulatedOffline;
 
   useEffect(() => {
@@ -112,6 +119,7 @@ export function App() {
     { id: 'kits', label: 'Kits por Cargo', icon: Briefcase },
     { id: 'sync', label: 'Fila & Logs SAP', icon: RefreshCw },
     { id: 'knowledge', label: 'Base de Conhecimento', icon: BookOpen },
+    { id: 'approvals', label: 'Aprovações & Motivos', icon: ClipboardCheck },
     { id: 'users', label: 'Usuários & Perfis', icon: UserCog },
     { id: 'settings', label: 'Integração SAP B1', icon: Settings }
   ];
@@ -230,6 +238,11 @@ export function App() {
                       {syncQueueCount}
                     </span>
                   )}
+                  {item.id === 'approvals' && pendingApprovalsCount > 0 && (
+                    <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-red-500 text-white">
+                      {pendingApprovalsCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -264,6 +277,9 @@ export function App() {
             {activePage === 'kits' && allowedPages.includes('kits') && <KitsPage />}
             {activePage === 'sync' && allowedPages.includes('sync') && <SyncQueuePage isEffectiveOffline={isEffectiveOffline} />}
             {activePage === 'knowledge' && allowedPages.includes('knowledge') && <KnowledgeBasePage />}
+            {activePage === 'approvals' && allowedPages.includes('approvals') && (
+              <ApprovalsPage session={session} isEffectiveOffline={isEffectiveOffline} />
+            )}
             {activePage === 'users' && allowedPages.includes('users') && <UsersPage />}
             {activePage === 'settings' && allowedPages.includes('settings') && <SettingsPage />}
           </div>

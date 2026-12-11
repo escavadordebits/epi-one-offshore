@@ -59,7 +59,10 @@ export function generateEpiTermPdf(movement: Movement): void {
   doc.text(`Matrícula: ${movement.employee_code}`, 130, 46.5);
   doc.text(`Cargo / Função: ${movement.employee_role}`, 18, 52);
   doc.text(`Unidade: ${movement.unit}`, 130, 52);
-  doc.text(`Motivo da Movimentação: ${movement.reason}`, 18, 57.5);
+  doc.text(`Motivo: ${movement.reason}`, 18, 57.5);
+  if (movement.wo_number) {
+    doc.text(`WO: ${movement.wo_number}`, 130, 57.5);
+  }
 
   // Tabela de EPIs
   const tableRows = movement.items.map((it) => [
@@ -143,6 +146,35 @@ export function generateEpiTermPdf(movement: Movement): void {
 
   doc.text(sapDocLabel, 118, sigY + 18);
   doc.text(`Status: ${movement.sap_status}`, 118, sigY + 24);
+
+  // Foto da Entrega / Evidência localizada abaixo da assinatura
+  if (movement.photo_data_url && movement.photo_data_url.startsWith('data:image')) {
+    const photoY = sigY + 38;
+    if (photoY + 52 > 285) {
+      doc.addPage();
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(14, 18, 95, 56, 2, 2);
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Registro Fotográfico da Entrega / Evidência', 18, 23);
+      try {
+        doc.addImage(movement.photo_data_url, 'JPEG', 18, 25, 86, 46);
+      } catch {
+        doc.text('[Foto anexada]', 18, 45);
+      }
+    } else {
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(14, photoY, 95, 52, 2, 2);
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Registro Fotográfico da Entrega / Evidência', 18, photoY + 5);
+      try {
+        doc.addImage(movement.photo_data_url, 'JPEG', 18, photoY + 7, 86, 42);
+      } catch {
+        doc.text('[Foto anexada]', 18, photoY + 25);
+      }
+    }
+  }
 
   const filename = `Termo_EPI_${movement.employee_code}_${movement.created_at.slice(0, 10)}.pdf`;
   doc.save(filename);

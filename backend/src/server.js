@@ -76,6 +76,11 @@ app.get('/api/bootstrap', (req, res) => {
     ...u,
     active: Boolean(u.active)
   }));
+  const movementReasons = db.prepare('SELECT * FROM movement_reasons ORDER BY movement_type, name').all().map((r) => ({
+    ...r,
+    requires_approval: Boolean(r.requires_approval),
+    active: Boolean(r.active)
+  }));
 
   res.json({
     employees,
@@ -85,8 +90,67 @@ app.get('/api/bootstrap', (req, res) => {
     possessions,
     syncLogs,
     sapConfig,
-    users
+    users,
+    movementReasons
   });
+});
+
+app.get('/api/reasons', (req, res) => {
+  const rows = db.prepare('SELECT * FROM movement_reasons ORDER BY movement_type, name').all().map((r) => ({
+    ...r,
+    requires_approval: Boolean(r.requires_approval),
+    active: Boolean(r.active)
+  }));
+  res.json(rows);
+});
+
+app.post('/api/reasons', (req, res) => {
+  const { id, name, movement_type, requires_approval, active } = req.body || {};
+  if (!name || !name.trim()) {
+    return res.status(400).json({ ok: false, message: 'Nome do motivo é obrigatório.' });
+  }
+  const reasonId = id || `rsn-${uuidv4().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO movement_reasons (id, name, movement_type, requires_approval, active, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(reasonId, name.trim(), movement_type || 'EXIT', requires_approval ? 1 : 0, active === false ? 0 : 1, now);
+  res.status(201).json({
+    id: reasonId,
+    name: name.trim(),
+    movement_type: movement_type || 'EXIT',
+    requires_approval: Boolean(requires_approval),
+    active: active !== false,
+    created_at: now
+  });
+});
+
+app.put('/api/reasons/:id', (req, res) => {
+  const { name, movement_type, requires_approval, active } = req.body || {};
+  const current = db.prepare('SELECT * FROM movement_reasons WHERE id = ?').get(req.params.id);
+  if (!current) {
+    return res.status(404).json({ ok: false, message: 'Motivo não encontrado.' });
+  }
+  db.prepare(`
+    UPDATE movement_reasons SET name = ?, movement_type = ?, requires_approval = ?, active = ? WHERE id = ?
+  `).run(
+    name ?? current.name,
+    movement_type ?? current.movement_type,
+    requires_approval === undefined ? current.requires_approval : requires_approval ? 1 : 0,
+    active === undefined ? current.active : active ? 1 : 0,
+    req.params.id
+  );
+  const updated = db.prepare('SELECT * FROM movement_reasons WHERE id = ?').get(req.params.id);
+  res.json({
+    ...updated,
+    requires_approval: Boolean(updated.requires_approval),
+    active: Boolean(updated.active)
+  });
+});
+
+app.delete('/api/reasons/:id', (req, res) => {
+  db.prepare('DELETE FROM movement_reasons WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
 });
 
 app.post('/api/auth/login', (req, res) => {
@@ -294,17 +358,61 @@ app.delete('/api/kits/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+function applyMovementStockAndPossessions(mov, items, createdAt) {
+  for (const item of items) {
+    const qty = Number(item.quantity) || 1;
+    if (mov.type === 'EXIT') {
+      db.prepare('UPDATE epi_items SET stock_local = MAX(0, stock_local - ?) WHERE id = ?').run(
+        qty,
+        item.epi_item_id
+      );
+      db.prepare(`
+        INSERT INTO employee_possessions (
+          id, employee_id, epi_item_id, sap_item_code, item_name, ca_number,
+          quantity, delivered_at, expected_return_at, movement_id, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
+      `).run(
+        uuidv4(),
+        mov.employee_id,
+        item.epi_item_id,
+        item.sap_item_code,
+        item.name,
+        item.ca_number,
+        qty,
+        createdAt,
+        addDays(createdAt, item.lifespan_days || 180),
+        mov.id
+      );
+    } else if (mov.type === 'ENTRY') {
+      if (item.return_to_stock !== false) {
+        db.prepare('UPDATE epi_items SET stock_local = stock_local + ? WHERE id = ?').run(
+          qty,
+          item.epi_item_id
+        );
+      }
+      if (item.possession_id) {
+        db.prepare("UPDATE employee_possessions SET status = 'RETURNED' WHERE id = ?").run(
+          item.possession_id
+        );
+      }
+    }
+  }
+}
+
 async function processMovementToDbAndSap(mov) {
   const existing = db.prepare('SELECT * FROM movements WHERE id = ?').get(mov.id);
   const items = Array.isArray(mov.items) ? mov.items : [];
   const createdAt = mov.created_at || new Date().toISOString();
+  const approvalStatus = mov.approval_status || 'NOT_REQUIRED';
 
   if (!existing) {
+    const initialSapStatus = approvalStatus === 'PENDING_APPROVAL' ? 'AWAITING_APPROVAL' : 'PENDING';
     db.prepare(`
       INSERT INTO movements (
         id, type, employee_id, employee_name, employee_code, employee_role, unit, reason,
-        items_json, signature_data_url, integrate_sap, sap_status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+        items_json, signature_data_url, photo_data_url, wo_number, approval_status,
+        approved_by, approved_at, integrate_sap, sap_status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       mov.id,
       mov.type,
@@ -316,49 +424,29 @@ async function processMovementToDbAndSap(mov) {
       mov.reason,
       JSON.stringify(items),
       mov.signature_data_url || '',
+      mov.photo_data_url || '',
+      mov.wo_number || '',
+      approvalStatus,
+      mov.approved_by || null,
+      mov.approved_at || null,
       mov.integrate_sap ? 1 : 0,
+      initialSapStatus,
       createdAt
     );
 
-    // Atualiza estoque local e posses do colaborador
-    for (const item of items) {
-      const qty = Number(item.quantity) || 1;
-      if (mov.type === 'EXIT') {
-        db.prepare('UPDATE epi_items SET stock_local = MAX(0, stock_local - ?) WHERE id = ?').run(
-          qty,
-          item.epi_item_id
-        );
-        db.prepare(`
-          INSERT INTO employee_possessions (
-            id, employee_id, epi_item_id, sap_item_code, item_name, ca_number,
-            quantity, delivered_at, expected_return_at, movement_id, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
-        `).run(
-          uuidv4(),
-          mov.employee_id,
-          item.epi_item_id,
-          item.sap_item_code,
-          item.name,
-          item.ca_number,
-          qty,
-          createdAt,
-          addDays(createdAt, item.lifespan_days || 180),
-          mov.id
-        );
-      } else if (mov.type === 'ENTRY') {
-        if (item.return_to_stock !== false) {
-          db.prepare('UPDATE epi_items SET stock_local = stock_local + ? WHERE id = ?').run(
-            qty,
-            item.epi_item_id
-          );
-        }
-        if (item.possession_id) {
-          db.prepare("UPDATE employee_possessions SET status = 'RETURNED' WHERE id = ?").run(
-            item.possession_id
-          );
-        }
-      }
+    if (approvalStatus !== 'PENDING_APPROVAL') {
+      applyMovementStockAndPossessions(mov, items, createdAt);
     }
+  }
+
+  if (approvalStatus === 'PENDING_APPROVAL') {
+    return {
+      id: mov.id,
+      approval_status: 'PENDING_APPROVAL',
+      sap_status: 'AWAITING_APPROVAL',
+      sap_doc_entry: null,
+      sap_doc_num: null
+    };
   }
 
   if (!mov.integrate_sap) {
@@ -471,6 +559,44 @@ app.post('/api/movements/sync', async (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+app.post('/api/movements/:id/approve', async (req, res) => {
+  try {
+    const row = db.prepare('SELECT * FROM movements WHERE id = ?').get(req.params.id);
+    if (!row) return res.status(404).json({ ok: false, error: 'Movimentação não encontrada.' });
+
+    const approvedBy = req.body?.approved_by || 'Administrador';
+    const now = new Date().toISOString();
+    const items = JSON.parse(row.items_json || '[]');
+    const mov = {
+      ...row,
+      items,
+      integrate_sap: Boolean(row.integrate_sap),
+      approval_status: 'APPROVED'
+    };
+
+    db.prepare(`
+      UPDATE movements SET approval_status = 'APPROVED', approved_by = ?, approved_at = ?, sap_status = 'PENDING' WHERE id = ?
+    `).run(approvedBy, now, row.id);
+
+    applyMovementStockAndPossessions(mov, items, row.created_at);
+    const result = await processMovementToDbAndSap(mov);
+    res.json({ ok: true, ...result, approved_by: approvedBy, approved_at: now });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/movements/:id/reject', (req, res) => {
+  const row = db.prepare('SELECT * FROM movements WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ ok: false, error: 'Movimentação não encontrada.' });
+  const approvedBy = req.body?.approved_by || 'Administrador';
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE movements SET approval_status = 'REJECTED', approved_by = ?, approved_at = ?, sap_status = 'CANCELLED' WHERE id = ?
+  `).run(approvedBy, now, row.id);
+  res.json({ ok: true, id: row.id, approval_status: 'REJECTED', sap_status: 'CANCELLED' });
 });
 
 app.post('/api/sync/retry/:id', async (req, res) => {

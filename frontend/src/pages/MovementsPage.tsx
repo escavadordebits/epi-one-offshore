@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -7,7 +7,9 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Briefcase,
+  Camera,
   CheckCircle2,
+  ClipboardCheck,
   FileText,
   PackagePlus,
   Plus,
@@ -26,19 +28,32 @@ interface MovementsPageProps {
   isSimulatedOffline: boolean;
 }
 
-const EXIT_REASONS = [
-  'Primeira Entrega / Pré-Embarque',
-  'Troca por Desgaste',
-  'Dano Acidental',
-  'Perda/Extravio'
-];
-
-const ENTRY_REASONS = [
-  'Desembarque / Devolução',
-  'Desligamento',
-  'Devolução para Higienização',
-  'Ajuste de Estoque'
-];
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 640;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(reader.result as string);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = reject;
+      img.src = reader.result as string;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline }) => {
   const [tab, setTab] = useState<'EXIT' | 'ENTRY'>('EXIT');
@@ -47,28 +62,64 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
   const epiItems = useLiveQuery(() => localDb.epiItems.orderBy('sap_item_code').toArray(), [], []);
   const kits = useLiveQuery(() => localDb.kits.orderBy('name').toArray(), [], []);
   const possessions = useLiveQuery(() => localDb.possessions.toArray(), [], []);
+  const allReasons = useLiveQuery(() => localDb.movementReasons.toArray(), [], []);
+
+  const exitReasons = useMemo(
+    () => allReasons.filter((r) => r.movement_type === 'EXIT' && r.active),
+    [allReasons]
+  );
+  const entryReasons = useMemo(
+    () => allReasons.filter((r) => r.movement_type === 'ENTRY' && r.active),
+    [allReasons]
+  );
 
   // State Saída (Entrega)
   const [selectedEmpId, setSelectedEmpId] = useState('');
-  const [exitReason, setExitReason] = useState(EXIT_REASONS[0]);
+  const [exitReasonId, setExitReasonId] = useState('');
+  const [exitWoNumber, setExitWoNumber] = useState('');
   const [selectedEpiId, setSelectedEpiId] = useState('');
   const [selectedQty, setSelectedQty] = useState(1);
   const [cartItems, setCartItems] = useState<MovementItem[]>([]);
   const [integrateSap, setIntegrateSap] = useState(true);
   const [signatureDataUrl, setSignatureDataUrl] = useState('');
+  const [photoDataUrl, setPhotoDataUrl] = useState('');
   const [allowExpiredCaOverride, setAllowExpiredCaOverride] = useState(false);
 
   // State Entrada (Devolução)
   const [entryEmpId, setEntryEmpId] = useState('');
-  const [entryReason, setEntryReason] = useState(ENTRY_REASONS[0]);
+  const [entryReasonId, setEntryReasonId] = useState('');
+  const [entryWoNumber, setEntryWoNumber] = useState('');
   const [selectedReturns, setSelectedReturns] = useState<
     Record<string, { selected: boolean; returnToStock: boolean }>
   >({});
   const [entryIntegrateSap, setEntryIntegrateSap] = useState(true);
+  const [entryPhotoDataUrl, setEntryPhotoDataUrl] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [completedMovement, setCompletedMovement] = useState<Movement | null>(null);
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (exitReasons.length > 0 && !exitReasons.some((r) => r.id === exitReasonId)) {
+      setExitReasonId(exitReasons[0].id);
+    }
+  }, [exitReasons, exitReasonId]);
+
+  useEffect(() => {
+    if (entryReasons.length > 0 && !entryReasons.some((r) => r.id === entryReasonId)) {
+      setEntryReasonId(entryReasons[0].id);
+    }
+  }, [entryReasons, entryReasonId]);
+
+  const selectedExitReason = useMemo(
+    () => exitReasons.find((r) => r.id === exitReasonId),
+    [exitReasons, exitReasonId]
+  );
+
+  const selectedEntryReason = useMemo(
+    () => entryReasons.find((r) => r.id === entryReasonId),
+    [entryReasons, entryReasonId]
+  );
 
   const selectedEmployee = useMemo(
     () => employees.find((e) => e.id === selectedEmpId),
@@ -90,7 +141,6 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
     [possessions, entryEmpId]
   );
 
-  // Detecção de Travas NR-06
   const expiredCaItems = useMemo(() => {
     return cartItems.filter((ci) => {
       const epi = epiItems.find((e) => e.id === ci.epi_item_id);
@@ -161,6 +211,16 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
     setFormError('');
   };
 
+  const handlePhotoChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (val: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const compressed = await compressImageToDataUrl(file);
+    setter(compressed);
+  };
+
   const handleConfirmExit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -180,6 +240,8 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
       return;
     }
 
+    const requiresApproval = selectedExitReason?.requires_approval ?? false;
+
     setSubmitting(true);
     try {
       const movement: Movement = {
@@ -190,11 +252,18 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
         employee_code: selectedEmployee.code,
         employee_role: selectedEmployee.role,
         unit: selectedEmployee.unit,
-        reason: exitReason,
+        reason: selectedExitReason?.name || 'Entrega de EPI',
+        wo_number: exitWoNumber.trim(),
         items: cartItems,
         signature_data_url: signatureDataUrl,
+        photo_data_url: photoDataUrl,
+        approval_status: requiresApproval ? 'PENDING_APPROVAL' : 'NOT_REQUIRED',
         integrate_sap: integrateSap,
-        sap_status: integrateSap ? 'PENDING' : 'SKIPPED',
+        sap_status: requiresApproval
+          ? 'AWAITING_APPROVAL'
+          : integrateSap
+            ? 'PENDING'
+            : 'SKIPPED',
         created_at: new Date().toISOString()
       };
 
@@ -202,6 +271,8 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
       setCompletedMovement(saved);
       setCartItems([]);
       setSignatureDataUrl('');
+      setPhotoDataUrl('');
+      setExitWoNumber('');
       setAllowExpiredCaOverride(false);
     } finally {
       setSubmitting(false);
@@ -239,6 +310,8 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
       return;
     }
 
+    const requiresApproval = selectedEntryReason?.requires_approval ?? false;
+
     setSubmitting(true);
     try {
       const movement: Movement = {
@@ -249,16 +322,25 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
         employee_code: entryEmployee.code,
         employee_role: entryEmployee.role,
         unit: entryEmployee.unit,
-        reason: entryReason,
+        reason: selectedEntryReason?.name || 'Devolução de EPI',
+        wo_number: entryWoNumber.trim(),
         items: itemsToReturn,
+        photo_data_url: entryPhotoDataUrl,
+        approval_status: requiresApproval ? 'PENDING_APPROVAL' : 'NOT_REQUIRED',
         integrate_sap: entryIntegrateSap,
-        sap_status: entryIntegrateSap ? 'PENDING' : 'SKIPPED',
+        sap_status: requiresApproval
+          ? 'AWAITING_APPROVAL'
+          : entryIntegrateSap
+            ? 'PENDING'
+            : 'SKIPPED',
         created_at: new Date().toISOString()
       };
 
       const saved = await recordMovementOfflineFirst(movement, isSimulatedOffline);
       setCompletedMovement(saved);
       setSelectedReturns({});
+      setEntryWoNumber('');
+      setEntryPhotoDataUrl('');
     } finally {
       setSubmitting(false);
     }
@@ -272,7 +354,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
             Movimentação de EPIs (NR-06 / NR-37)
           </h2>
           <p className="text-sm text-slate-500">
-            Registre entregas com assinatura digital e devoluções de desembarque mesmo 100% offline.
+            Registre entregas com assinatura digital, foto, WO e devoluções mesmo 100% offline.
           </p>
         </div>
 
@@ -490,7 +572,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
             </div>
           </div>
 
-          {/* Coluna Direita: Motivo, Toggle SAP, Assinatura e Confirmação */}
+          {/* Coluna Direita: Motivo, WO, Toggle SAP, Assinatura, Foto e Confirmação */}
           <div className="space-y-5">
             <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
               <div>
@@ -498,16 +580,37 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
                   Motivo da Entrega
                 </label>
                 <select
-                  value={exitReason}
-                  onChange={(e) => setExitReason(e.target.value)}
+                  value={exitReasonId}
+                  onChange={(e) => setExitReasonId(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                 >
-                  {EXIT_REASONS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {exitReasons.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} {r.requires_approval ? '(Exige Aprovação)' : ''}
                     </option>
                   ))}
                 </select>
+                {selectedExitReason?.requires_approval && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-1.5">
+                    <ClipboardCheck className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Este motivo exige <strong>aprovação do Administrador</strong> antes da baixa definitiva e envio ao SAP B1.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                  WO (Ordem de Serviço / Work Order)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: WO-2026-0451 (Opcional)"
+                  value={exitWoNumber}
+                  onChange={(e) => setExitWoNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
               </div>
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
@@ -531,6 +634,44 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
 
               <SignaturePad onChange={setSignatureDataUrl} />
 
+              {/* Foto da Entrega / Evidência */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5 text-sky-600" />
+                    Foto da Entrega / Evidência (vai no Termo)
+                  </span>
+                  {photoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPhotoDataUrl('')}
+                      className="text-xs text-red-600 hover:underline cursor-pointer"
+                    >
+                      Remover foto
+                    </button>
+                  )}
+                </div>
+                {photoDataUrl ? (
+                  <img
+                    src={photoDataUrl}
+                    alt="Foto da entrega"
+                    className="w-full h-36 object-cover rounded-lg border border-slate-200"
+                  />
+                ) : (
+                  <label className="flex items-center justify-center gap-2 p-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-600 cursor-pointer transition">
+                    <Camera className="w-4 h-4 text-sky-600" />
+                    Tirar Foto ou Anexar Imagem
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => handlePhotoChange(e, setPhotoDataUrl)}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
               {formError && (
                 <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-2">
                   <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
@@ -552,7 +693,7 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
       ) : (
         /* TAB ENTRADA / DEVOLUÇÃO */
         <form onSubmit={handleConfirmEntry} className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                 Colaborador (Desembarque / Devolução)
@@ -578,18 +719,39 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
                 Motivo da Devolução / Entrada
               </label>
               <select
-                value={entryReason}
-                onChange={(e) => setEntryReason(e.target.value)}
+                value={entryReasonId}
+                onChange={(e) => setEntryReasonId(e.target.value)}
                 className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white"
               >
-                {ENTRY_REASONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
+                {entryReasons.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} {r.requires_approval ? '(Exige Aprovação)' : ''}
                   </option>
                 ))}
               </select>
             </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                WO (Ordem de Serviço)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: WO-2026-0451 (Opcional)"
+                value={entryWoNumber}
+                onChange={(e) => setEntryWoNumber(e.target.value)}
+                className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
           </div>
+
+          {selectedEntryReason?.requires_approval && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+              <ClipboardCheck className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Este motivo de devolução exige <strong>aprovação do Administrador</strong> antes de atualizar estoque e enviar ao SAP B1.
+              </span>
+            </div>
+          )}
 
           {entryEmpId && (
             <div className="border border-slate-200 rounded-lg overflow-hidden">
@@ -666,7 +828,39 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
+          {/* Foto Opcional na Devolução */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            {entryPhotoDataUrl ? (
+              <div className="flex items-center gap-3">
+                <img
+                  src={entryPhotoDataUrl}
+                  alt="Evidência devolução"
+                  className="w-20 h-16 object-cover rounded-lg border border-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => setEntryPhotoDataUrl('')}
+                  className="text-xs text-red-600 hover:underline cursor-pointer"
+                >
+                  Remover foto
+                </button>
+              </div>
+            ) : (
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-600 cursor-pointer">
+                <Camera className="w-4 h-4 text-sky-600" />
+                Anexar Foto da Devolução / Avaria
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => handlePhotoChange(e, setEntryPhotoDataUrl)}
+                  className="hidden"
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-100">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -725,13 +919,27 @@ export const MovementsPage: React.FC<MovementsPageProps> = ({ isSimulatedOffline
                 <span className="text-slate-500">Colaborador:</span>{' '}
                 <strong>{completedMovement.employee_name}</strong> ({completedMovement.employee_code})
               </div>
+              {completedMovement.wo_number && (
+                <div>
+                  <span className="text-slate-500">WO:</span>{' '}
+                  <strong>{completedMovement.wo_number}</strong>
+                </div>
+              )}
+              <div>
+                <span className="text-slate-500">Motivo:</span>{' '}
+                <strong>{completedMovement.reason}</strong>
+              </div>
               <div>
                 <span className="text-slate-500">Itens movimentados:</span>{' '}
                 <strong>{completedMovement.items.length}</strong>
               </div>
               <div>
-                <span className="text-slate-500">Status SAP B1:</span>{' '}
-                {completedMovement.sap_status === 'SYNCED' ? (
+                <span className="text-slate-500">Status:</span>{' '}
+                {completedMovement.approval_status === 'PENDING_APPROVAL' ? (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                    Aguardando Aprovação do Administrador
+                  </span>
+                ) : completedMovement.sap_status === 'SYNCED' ? (
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                     Sincronizado · DocNum {completedMovement.sap_doc_num}
                   </span>

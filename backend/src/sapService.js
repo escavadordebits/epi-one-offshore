@@ -128,10 +128,11 @@ export async function postSapInventoryMovement(db, movement, items) {
 
   const payload = {
     DocDate: movement.created_at.slice(0, 10),
-    Comments: `EPI-ONE Offshore | ${movement.employee_code} - ${movement.employee_name} | ${movement.reason}`,
+    Comments: `EPI-ONE | ${movement.employee_code} - ${movement.employee_name} | ${movement.reason}${movement.wo_number ? ` | WO: ${movement.wo_number}` : ''}`,
     U_EPI_MovementUUID: movement.id,
     U_EPI_EmployeeCode: movement.employee_code,
     U_EPI_Unit: movement.unit,
+    U_EPI_WO: movement.wo_number || '',
     DocumentLines: items.map((item) => ({
       ItemCode: item.sap_item_code,
       Quantity: Number(item.quantity) || 1,

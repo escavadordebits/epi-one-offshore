@@ -28,7 +28,8 @@ export async function bootstrapFromServer(): Promise<boolean> {
         localDb.possessions,
         localDb.syncLogs,
         localDb.sapConfig,
-        localDb.users
+        localDb.users,
+        localDb.movementReasons
       ],
       async () => {
         await localDb.employees.clear();
@@ -43,6 +44,11 @@ export async function bootstrapFromServer(): Promise<boolean> {
         if (data.users && data.users.length > 0) {
           await localDb.users.clear();
           await localDb.users.bulkPut(data.users);
+        }
+
+        if (data.movementReasons && data.movementReasons.length > 0) {
+          await localDb.movementReasons.clear();
+          await localDb.movementReasons.bulkPut(data.movementReasons);
         }
 
         if (data.sapConfig) {
@@ -95,11 +101,48 @@ export async function seedOffshoreDemoClient(): Promise<void> {
   await seedClientDemoIntoIndexedDb();
 }
 
+async function applyLocalStockAndPossessions(movement: Movement, now: string) {
+  for (const item of movement.items) {
+    const epi = await localDb.epiItems.get(item.epi_item_id);
+    if (epi) {
+      if (movement.type === 'EXIT') {
+        await localDb.epiItems.update(epi.id, {
+          stock_local: Math.max(0, epi.stock_local - item.quantity)
+        });
+      } else if (movement.type === 'ENTRY' && item.return_to_stock !== false) {
+        await localDb.epiItems.update(epi.id, {
+          stock_local: epi.stock_local + item.quantity
+        });
+      }
+    }
+
+    if (movement.type === 'EXIT') {
+      const possession: Possession = {
+        id: uuidv4(),
+        employee_id: movement.employee_id,
+        epi_item_id: item.epi_item_id,
+        sap_item_code: item.sap_item_code,
+        item_name: item.name,
+        ca_number: item.ca_number,
+        quantity: item.quantity,
+        delivered_at: now,
+        expected_return_at: addDaysIso(now, item.lifespan_days),
+        movement_id: movement.id,
+        status: 'ACTIVE'
+      };
+      await localDb.possessions.put(possession);
+    } else if (movement.type === 'ENTRY' && item.possession_id) {
+      await localDb.possessions.update(item.possession_id, { status: 'RETURNED' });
+    }
+  }
+}
+
 export async function recordMovementOfflineFirst(
   movement: Movement,
   isSimulatedOffline: boolean
 ): Promise<Movement> {
   const now = movement.created_at || new Date().toISOString();
+  const isPendingApproval = movement.approval_status === 'PENDING_APPROVAL';
 
   await localDb.transaction(
     'rw',
@@ -107,38 +150,8 @@ export async function recordMovementOfflineFirst(
     async () => {
       await localDb.movements.put(movement);
 
-      for (const item of movement.items) {
-        const epi = await localDb.epiItems.get(item.epi_item_id);
-        if (epi) {
-          if (movement.type === 'EXIT') {
-            await localDb.epiItems.update(epi.id, {
-              stock_local: Math.max(0, epi.stock_local - item.quantity)
-            });
-          } else if (movement.type === 'ENTRY' && item.return_to_stock !== false) {
-            await localDb.epiItems.update(epi.id, {
-              stock_local: epi.stock_local + item.quantity
-            });
-          }
-        }
-
-        if (movement.type === 'EXIT') {
-          const possession: Possession = {
-            id: uuidv4(),
-            employee_id: movement.employee_id,
-            epi_item_id: item.epi_item_id,
-            sap_item_code: item.sap_item_code,
-            item_name: item.name,
-            ca_number: item.ca_number,
-            quantity: item.quantity,
-            delivered_at: now,
-            expected_return_at: addDaysIso(now, item.lifespan_days),
-            movement_id: movement.id,
-            status: 'ACTIVE'
-          };
-          await localDb.possessions.put(possession);
-        } else if (movement.type === 'ENTRY' && item.possession_id) {
-          await localDb.possessions.update(item.possession_id, { status: 'RETURNED' });
-        }
+      if (!isPendingApproval) {
+        await applyLocalStockAndPossessions(movement, now);
       }
 
       await localDb.syncQueue.put({
@@ -159,6 +172,89 @@ export async function recordMovementOfflineFirst(
   }
 
   return movement;
+}
+
+export async function approveMovementOfflineFirst(
+  movementId: string,
+  approvedBy: string,
+  isSimulatedOffline: boolean
+): Promise<void> {
+  const mov = await localDb.movements.get(movementId);
+  if (!mov) return;
+  const now = new Date().toISOString();
+
+  await localDb.transaction(
+    'rw',
+    [localDb.movements, localDb.epiItems, localDb.possessions, localDb.syncQueue],
+    async () => {
+      const updatedMov: Movement = {
+        ...mov,
+        approval_status: 'APPROVED',
+        approved_by: approvedBy,
+        approved_at: now,
+        sap_status: mov.integrate_sap ? 'PENDING' : 'SKIPPED'
+      };
+      await localDb.movements.put(updatedMov);
+      await applyLocalStockAndPossessions(updatedMov, mov.created_at);
+
+      if (navigator.onLine && !isSimulatedOffline) {
+        try {
+          const res = await fetch(`/api/movements/${movementId}/approve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ approved_by: approvedBy })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            await localDb.movements.update(movementId, {
+              sap_status: data.sap_status || updatedMov.sap_status,
+              sap_doc_entry: data.sap_doc_entry ?? null,
+              sap_doc_num: data.sap_doc_num ?? null,
+              synced_at: data.synced_at ?? now
+            });
+            return;
+          }
+        } catch {
+          // Fallback estático
+        }
+      }
+
+      await localDb.syncQueue.put({
+        id: updatedMov.id,
+        movement: updatedMov,
+        created_at: now,
+        attempts: 0,
+        last_error: null
+      });
+    }
+  );
+
+  if (navigator.onLine && !isSimulatedOffline) {
+    await processSyncQueue();
+  }
+}
+
+export async function rejectMovementOfflineFirst(
+  movementId: string,
+  approvedBy: string
+): Promise<void> {
+  const now = new Date().toISOString();
+  await localDb.movements.update(movementId, {
+    approval_status: 'REJECTED',
+    approved_by: approvedBy,
+    approved_at: now,
+    sap_status: 'CANCELLED'
+  });
+  await localDb.syncQueue.delete(movementId);
+  try {
+    await fetch(`/api/movements/${movementId}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved_by: approvedBy })
+    });
+  } catch {
+    // Offline / estático
+  }
 }
 
 let isSyncing = false;

@@ -17,6 +17,34 @@ export function ensureSeeded(db) {
     seedOffshoreDemo(db);
   }
   ensureDefaultUsers(db);
+  ensureDefaultReasons(db);
+}
+
+export function ensureDefaultReasons(db) {
+  const count = db.prepare('SELECT COUNT(*) as total FROM movement_reasons').get().total;
+  if (count > 0) return;
+
+  const now = new Date().toISOString();
+  const insertReason = db.prepare(`
+    INSERT INTO movement_reasons (id, name, movement_type, requires_approval, active, created_at)
+    VALUES (?, ?, ?, ?, 1, ?)
+  `);
+
+  const defaults = [
+    { id: 'rsn-exit-1', name: 'Primeira Entrega / Pré-Embarque', type: 'EXIT', approval: 0 },
+    { id: 'rsn-exit-2', name: 'Troca por Desgaste', type: 'EXIT', approval: 1 },
+    { id: 'rsn-exit-3', name: 'Dano Acidental', type: 'EXIT', approval: 1 },
+    { id: 'rsn-exit-4', name: 'Perda/Extravio', type: 'EXIT', approval: 1 },
+    { id: 'rsn-entry-1', name: 'Desembarque / Devolução', type: 'ENTRY', approval: 0 },
+    { id: 'rsn-entry-2', name: 'Desligamento', type: 'ENTRY', approval: 0 },
+    { id: 'rsn-entry-3', name: 'Devolução para Higienização', type: 'ENTRY', approval: 0 },
+    { id: 'rsn-entry-4', name: 'Devolução por Avaria / Dano', type: 'ENTRY', approval: 1 },
+    { id: 'rsn-entry-5', name: 'Ajuste de Estoque', type: 'ENTRY', approval: 1 }
+  ];
+
+  for (const r of defaults) {
+    insertReason.run(r.id, r.name, r.type, r.approval, now);
+  }
 }
 
 export function ensureDefaultUsers(db) {

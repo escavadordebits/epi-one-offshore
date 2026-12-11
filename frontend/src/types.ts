@@ -53,7 +53,17 @@ export interface MovementItem {
   return_to_stock?: boolean;
 }
 
-export type SapStatus = 'PENDING' | 'SYNCED' | 'ERROR' | 'SKIPPED';
+export type SapStatus = 'PENDING' | 'SYNCED' | 'ERROR' | 'SKIPPED' | 'AWAITING_APPROVAL' | 'CANCELLED';
+export type ApprovalStatus = 'NOT_REQUIRED' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+
+export interface MovementReason {
+  id: string;
+  name: string;
+  movement_type: 'EXIT' | 'ENTRY';
+  requires_approval: boolean;
+  active: boolean;
+  created_at: string;
+}
 
 export interface Movement {
   id: string;
@@ -64,8 +74,13 @@ export interface Movement {
   employee_role: string;
   unit: string;
   reason: string;
+  wo_number?: string;
   items: MovementItem[];
   signature_data_url?: string;
+  photo_data_url?: string;
+  approval_status?: ApprovalStatus;
+  approved_by?: string | null;
+  approved_at?: string | null;
   integrate_sap: boolean;
   sap_doc_entry?: number | null;
   sap_doc_num?: number | null;
@@ -154,5 +169,6 @@ export type PageId =
   | 'kits'
   | 'sync'
   | 'knowledge'
+  | 'approvals'
   | 'users'
   | 'settings';

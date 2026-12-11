@@ -79,6 +79,11 @@ export function initDatabase() {
       reason TEXT NOT NULL,
       items_json TEXT NOT NULL,
       signature_data_url TEXT,
+      photo_data_url TEXT,
+      wo_number TEXT,
+      approval_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+      approved_by TEXT,
+      approved_at TEXT,
       integrate_sap INTEGER NOT NULL DEFAULT 1,
       sap_doc_entry INTEGER,
       sap_doc_num INTEGER,
@@ -127,5 +132,22 @@ export function initDatabase() {
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS movement_reasons (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      movement_type TEXT NOT NULL DEFAULT 'EXIT',
+      requires_approval INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
   `);
+
+  // Migração segura para bancos SQLite já existentes
+  const cols = db.prepare("PRAGMA table_info(movements)").all().map((c) => c.name);
+  if (!cols.includes('photo_data_url')) db.exec('ALTER TABLE movements ADD COLUMN photo_data_url TEXT');
+  if (!cols.includes('wo_number')) db.exec('ALTER TABLE movements ADD COLUMN wo_number TEXT');
+  if (!cols.includes('approval_status')) db.exec("ALTER TABLE movements ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'");
+  if (!cols.includes('approved_by')) db.exec('ALTER TABLE movements ADD COLUMN approved_by TEXT');
+  if (!cols.includes('approved_at')) db.exec('ALTER TABLE movements ADD COLUMN approved_at TEXT');
 }

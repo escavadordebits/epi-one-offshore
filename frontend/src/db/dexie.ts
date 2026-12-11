@@ -5,6 +5,7 @@ import type {
   EpiItem,
   Kit,
   Movement,
+  MovementReason,
   Possession,
   SapConfig,
   SyncLog,
@@ -21,6 +22,7 @@ export class EpiOneDatabase extends Dexie {
   syncLogs!: Table<SyncLog, string>;
   sapConfig!: Table<SapConfig, number>;
   users!: Table<AppUser, string>;
+  movementReasons!: Table<MovementReason, string>;
 
   constructor() {
     super('epi_one_offshore_db');
@@ -39,6 +41,9 @@ export class EpiOneDatabase extends Dexie {
     });
     this.version(3).stores({
       users: 'id, name, email, role, active'
+    });
+    this.version(4).stores({
+      movementReasons: 'id, name, movement_type, requires_approval, active'
     });
   }
 }

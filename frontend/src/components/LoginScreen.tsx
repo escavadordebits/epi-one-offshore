@@ -89,7 +89,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
               <Anchor className="w-6 h-6 text-sky-400" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">EPI-ONE Offshore</h1>
+              <h1 className="text-xl font-bold tracking-tight">EPI-ONE</h1>
               <p className="text-xs text-sky-200">Gestão de EPIs Offline-First &amp; SAP B1</p>
             </div>
           </div>

@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { localDb } from '../db/dexie';
 import { hashUserPasswordClient } from '../utils/passwordHash';
-import type { AppUser, Employee, EpiItem, Kit, Movement, Possession, SapConfig, SyncLog } from '../types';
+import type { AppUser, Employee, EpiItem, Kit, Movement, MovementReason, Possession, SapConfig, SyncLog } from '../types';
 
 function addDays(baseDate: Date, days: number): string {
   const d = new Date(baseDate);
@@ -433,6 +433,18 @@ export async function seedClientDemoIntoIndexedDb(): Promise<void> {
     }
   ];
 
+  const defaultReasons: MovementReason[] = [
+    { id: 'rsn-exit-1', name: 'Primeira Entrega / Pré-Embarque', movement_type: 'EXIT', requires_approval: false, active: true, created_at: now.toISOString() },
+    { id: 'rsn-exit-2', name: 'Troca por Desgaste', movement_type: 'EXIT', requires_approval: true, active: true, created_at: now.toISOString() },
+    { id: 'rsn-exit-3', name: 'Dano Acidental', movement_type: 'EXIT', requires_approval: true, active: true, created_at: now.toISOString() },
+    { id: 'rsn-exit-4', name: 'Perda/Extravio', movement_type: 'EXIT', requires_approval: true, active: true, created_at: now.toISOString() },
+    { id: 'rsn-entry-1', name: 'Desembarque / Devolução', movement_type: 'ENTRY', requires_approval: false, active: true, created_at: now.toISOString() },
+    { id: 'rsn-entry-2', name: 'Desligamento', movement_type: 'ENTRY', requires_approval: false, active: true, created_at: now.toISOString() },
+    { id: 'rsn-entry-3', name: 'Devolução para Higienização', movement_type: 'ENTRY', requires_approval: false, active: true, created_at: now.toISOString() },
+    { id: 'rsn-entry-4', name: 'Devolução por Avaria / Dano', movement_type: 'ENTRY', requires_approval: true, active: true, created_at: now.toISOString() },
+    { id: 'rsn-entry-5', name: 'Ajuste de Estoque', movement_type: 'ENTRY', requires_approval: true, active: true, created_at: now.toISOString() }
+  ];
+
   await localDb.transaction(
     'rw',
     [
@@ -444,7 +456,8 @@ export async function seedClientDemoIntoIndexedDb(): Promise<void> {
       localDb.syncLogs,
       localDb.sapConfig,
       localDb.syncQueue,
-      localDb.users
+      localDb.users,
+      localDb.movementReasons
     ],
     async () => {
       await localDb.syncQueue.clear();
@@ -463,6 +476,8 @@ export async function seedClientDemoIntoIndexedDb(): Promise<void> {
       await localDb.sapConfig.put(defaultConfig);
       await localDb.users.clear();
       await localDb.users.bulkPut(defaultUsers);
+      await localDb.movementReasons.clear();
+      await localDb.movementReasons.bulkPut(defaultReasons);
     }
   );
 }
@@ -494,10 +509,11 @@ export async function simulateSapMovementClient(movement: Movement): Promise<{
 
   const payload = {
     DocDate: movement.created_at.slice(0, 10),
-    Comments: `EPI-ONE Offshore | ${movement.employee_code} - ${movement.employee_name} | ${movement.reason}`,
+    Comments: `EPI-ONE | ${movement.employee_code} - ${movement.employee_name} | ${movement.reason}${movement.wo_number ? ` | WO: ${movement.wo_number}` : ''}`,
     U_EPI_MovementUUID: movement.id,
     U_EPI_EmployeeCode: movement.employee_code,
     U_EPI_Unit: movement.unit,
+    U_EPI_WO: movement.wo_number || '',
     DocumentLines: movement.items.map((i) => ({
       ItemCode: i.sap_item_code,
       Quantity: i.quantity,
