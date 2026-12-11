@@ -37,7 +37,8 @@ const ROLE_INFO: Record<
 };
 
 export const UsersPage: React.FC = () => {
-  const users = useLiveQuery(() => localDb.users.orderBy('name').toArray(), [], []);
+  const rawUsers = useLiveQuery(() => localDb.users.toArray(), [], []);
+  const users = [...rawUsers].sort((a, b) => a.name.localeCompare(b.name));
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);

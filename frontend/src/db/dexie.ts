@@ -37,6 +37,9 @@ export class EpiOneDatabase extends Dexie {
     this.version(2).stores({
       users: 'id, email, role, active'
     });
+    this.version(3).stores({
+      users: 'id, name, email, role, active'
+    });
   }
 }
 
